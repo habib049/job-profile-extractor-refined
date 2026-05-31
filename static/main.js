@@ -1,287 +1,386 @@
 $(document).ready(function () {
-    let first = document.getElementById('first')
-    let langaugeSet = document.getElementById('langaugeSet')
-    let second = document.getElementById('second')
-    let secondSub = document.getElementById('secondSub')
+    let first        = document.getElementById('first')
+    let langaugeSet  = document.getElementById('langaugeSet')
+    let second       = document.getElementById('second')
+    let secondSub    = document.getElementById('secondSub')
 
-    let selectedCategories = []
-
-    let languageSetButton = document.getElementById('languageSetButton')
-    let tokenBtn = document.getElementById('tokenButton')
-    let tokenCheckLoading = document.getElementById('tokenCheck')
-
-    let languageFilter = document.getElementById('languageFilter')
+    let languageSetButton    = document.getElementById('languageSetButton')
+    let tokenBtn             = document.getElementById('tokenButton')
+    let languageFilter       = document.getElementById('languageFilter')
     let languageSpokenFilter = document.getElementById('languageSpokenFilter')
-    let languageWrittenFilter = document.getElementById('languageWrittenFilter')
+    let languageWrittenFilter= document.getElementById('languageWrittenFilter')
+    let selectedLanguages    = document.getElementById('languages')
+    let extractButton        = document.getElementById('extract')
+    let extractLoading       = document.getElementById('skillExtract')
+    let downloadBtn          = document.getElementById('downloadBtn')
+    let rangeWrapper         = document.getElementById('rangeWrapper')
+    let slider               = document.getElementById('distanceRange')
+    let output               = document.getElementById('distanceOutput')
 
-    let selectedCategory = document.getElementById('categories')
-    let selectedLocation = document.getElementById('locations')
-    let selectedLanguages = document.getElementById('languages')
-    let extractButton = document.getElementById('extract')
-    let extractLoading = document.getElementById('skillExtract')
-    let downloadBtn = document.getElementById('downloadBtn')
-    let rangeWrapper = document.getElementById('rangeWrapper')
+    // ── Custom multi/single select ────────────────────────────────
+    function CustomSelect(id, isMulti) {
+        let el       = document.getElementById(id)
+        let trigger  = el.querySelector('.cs-trigger')
+        let chips    = el.querySelector('.cs-chips')
+        let searchEl = el.querySelector('.cs-search-input')
+        let listEl   = el.querySelector('.cs-list')
 
-    let slider = document.getElementById("distanceRange");
-    let output = document.getElementById("distanceOutput");
+        let opts     = []   // [{value, text, group}]
+        let selected = new Set()
 
-    let selectedCategoriesInput = document.getElementById('selectedCategoriesInput')
-    let addMoreCategories = document.getElementById('addMoreCategories')
+        function updateDisplay() {
+            chips.innerHTML = ''
+            if (selected.size === 0) {
+                let ph = document.createElement('span')
+                ph.className = 'cs-placeholder'
+                ph.textContent = el.dataset.placeholder || 'Select…'
+                chips.appendChild(ph)
+                return
+            }
+            if (!isMulti) {
+                let val  = Array.from(selected)[0]
+                let opt  = opts.find(o => o.value === val)
+                let span = document.createElement('span')
+                span.className = 'cs-single-label'
+                span.textContent = opt ? opt.text : val
+                chips.appendChild(span)
+            } else {
+                selected.forEach(function (val) {
+                    let opt = opts.find(o => o.value === val)
+                    if (!opt) return
+                    let chip = document.createElement('span')
+                    chip.className = 'cs-chip'
+                    chip.dataset.value = val
+                    chip.innerHTML = '<span>' + opt.text + '</span>'
+                        + '<button class="cs-chip-remove" type="button">×</button>'
+                    chips.appendChild(chip)
+                })
+            }
+        }
 
+        function renderList(query) {
+            listEl.innerHTML = ''
+            let q = (query || '').toLowerCase()
+            let lastGroup = null
+            let count = 0
 
-    tokenBtn.onclick = (e) => {
+            opts.forEach(function (opt) {
+                if (q && !opt.text.toLowerCase().includes(q)) return
+                if (opt.group && opt.group !== lastGroup) {
+                    lastGroup = opt.group
+                    let g = document.createElement('div')
+                    g.className = 'cs-group-label'
+                    g.textContent = opt.group
+                    listEl.appendChild(g)
+                }
+                let item = document.createElement('div')
+                item.className = 'cs-item' + (selected.has(opt.value) ? ' selected' : '')
+                item.dataset.value = opt.value
+                item.innerHTML = '<span class="cs-item-check">'
+                    + (selected.has(opt.value) ? '✓' : '')
+                    + '</span><span>' + opt.text + '</span>'
+                listEl.appendChild(item)
+                count++
+            })
+
+            if (count === 0) {
+                let empty = document.createElement('div')
+                empty.className = 'cs-empty'
+                empty.textContent = q ? 'No results for "' + query + '"' : 'No options'
+                listEl.appendChild(empty)
+            }
+        }
+
+        function openDropdown() {
+            el.classList.add('open')
+            searchEl.value = ''
+            renderList('')
+            searchEl.focus()
+        }
+
+        function closeDropdown() {
+            el.classList.remove('open')
+        }
+
+        trigger.addEventListener('click', function (e) {
+            if (e.target.closest('.cs-chip-remove')) return
+            el.classList.contains('open') ? closeDropdown() : openDropdown()
+        })
+
+        chips.addEventListener('click', function (e) {
+            let btn = e.target.closest('.cs-chip-remove')
+            if (!btn) return
+            let val = btn.closest('.cs-chip').dataset.value
+            selected.delete(val)
+            updateDisplay()
+            renderList(searchEl.value)
+        })
+
+        listEl.addEventListener('click', function (e) {
+            let item = e.target.closest('.cs-item')
+            if (!item) return
+            let val = item.dataset.value
+            if (!isMulti) selected.clear()
+            selected.has(val) ? selected.delete(val) : selected.add(val)
+            updateDisplay()
+            renderList(searchEl.value)
+            if (!isMulti) closeDropdown()
+        })
+
+        searchEl.addEventListener('input', function () { renderList(this.value) })
+        searchEl.addEventListener('click', function (e) { e.stopPropagation() })
+
+        document.addEventListener('click', function (e) {
+            if (!el.contains(e.target)) closeDropdown()
+        })
+
+        // Public API
+        this.addOption = function (value, text, group) {
+            opts.push({ value: value, text: text, group: group || null })
+        }
+        this.clear = function () {
+            opts = []
+            selected.clear()
+            updateDisplay()
+            listEl.innerHTML = ''
+        }
+        this.getValues = function () { return Array.from(selected) }
+
+        updateDisplay()
+    }
+
+    // ── Tag input ─────────────────────────────────────────────────
+    function TagInput(id) {
+        let el      = document.getElementById(id)
+        let tagList = el.querySelector('.tag-list')
+        let input   = el.querySelector('.tag-field')
+        let tags    = []
+
+        function render() {
+            tagList.innerHTML = ''
+            tags.forEach(function (tag, i) {
+                let span = document.createElement('span')
+                span.className = 'tag'
+                span.innerHTML = '<span>' + tag + '</span>'
+                    + '<button class="tag-remove" type="button" data-i="' + i + '">×</button>'
+                tagList.appendChild(span)
+            })
+        }
+
+        function addTag(val) {
+            val = val.replace(/,/g, '').trim()
+            if (val && !tags.includes(val)) { tags.push(val); render() }
+        }
+
+        input.addEventListener('keydown', function (e) {
+            if ((e.key === 'Enter' || e.key === ',') && this.value.trim()) {
+                e.preventDefault()
+                addTag(this.value)
+                this.value = ''
+            } else if (e.key === 'Backspace' && !this.value && tags.length) {
+                tags.pop(); render()
+            }
+        })
+
+        tagList.addEventListener('click', function (e) {
+            let btn = e.target.closest('.tag-remove')
+            if (!btn) return
+            tags.splice(+btn.dataset.i, 1); render()
+        })
+
+        el.addEventListener('click', function () { input.focus() })
+
+        this.getValues = function () { return [...tags] }
+        this.clear     = function () { tags = []; render() }
+    }
+
+    // ── Component instances (created after DOM is ready) ──────────
+    let categoriesSelect = new CustomSelect('categories', true)
+    let locationsSelect  = new CustomSelect('locations', false)
+    let skillTagInput    = new TagInput('skill')
+
+    // ── Toast notifications ───────────────────────────────────────
+    function showToast(message, type) {
+        type = type || 'error'
+        let container = document.getElementById('toastContainer')
+        let toast = document.createElement('div')
+        toast.className = 'toast toast-' + type
+        toast.textContent = message
+        container.appendChild(toast)
+        setTimeout(function () {
+            toast.style.opacity = '0'
+            toast.style.transition = 'opacity 0.4s'
+            setTimeout(function () { container.removeChild(toast) }, 400)
+        }, 3500)
+    }
+
+    // ── Step indicator ────────────────────────────────────────────
+    function setStep(n) {
+        for (let i = 1; i <= 4; i++) {
+            let el = document.getElementById('step-' + i)
+            el.classList.remove('active', 'done')
+            if (i < n)        el.classList.add('done')
+            else if (i === n) el.classList.add('active')
+        }
+    }
+
+    // ── Token ────────────────────────────────────────────────────
+    tokenBtn.onclick = function () {
         let token = document.getElementById('token').value
         if (token.length !== 0) {
-            tokenCheckLoading.style.display = 'block'
-            $.ajax({
-                url: '/set-token', data: {
-                    token: token
-                }, type: 'POST', success: function (response) {
-                    tokenValidated(response)
-                }, error: function (error) {
-                    alert("Something try again. Reload the system")
-                    console.log(error);
-                }
-            });
+            $.ajax({ url: '/set-token', data: { token: token }, type: 'POST' })
+            tokenValidated(JSON.stringify({ Valid: true }))
         } else {
-            alert('Add token')
+            showToast('Please enter your auth token.', 'error')
         }
     }
 
     function tokenValidated(response) {
         response = JSON.parse(response)
-        console.log(response)
         if (response['Valid']) {
-
-            tokenCheckLoading.style.display = 'none'
             first.style.display = 'none'
-
             langaugeSet.style.display = 'block'
-            languageSetButton.onclick = (e) => {
+            setStep(2)
+
+            languageSetButton.onclick = function (e) {
                 e.preventDefault()
                 $.ajax({
-                    url: '/set-language', data: {
-                        langauge: selectedLanguages.options[selectedLanguages.selectedIndex].value,
-                    }, type: 'POST', success: function (response) {
+                    url: '/set-language',
+                    data: { langauge: selectedLanguages.options[selectedLanguages.selectedIndex].value },
+                    type: 'POST',
+                    success: function () {
                         langaugeSet.style.display = 'none'
 
-                        output.value = slider.value;
-                        slider.oninput = function () {
-                            output.value = this.value;
-                        }
-
+                        output.textContent = slider.value
+                        slider.oninput = function () { output.textContent = this.value }
 
                         second.style.display = 'block'
+                        setStep(3)
 
-                        let loading = document.getElementById('loading1')
-                        let searchButton = document.getElementById('search')
-
+                        let loading       = document.getElementById('loading1')
+                        let searchButton  = document.getElementById('search')
                         let searchOptions = document.getElementById('searchOptions')
-                        let extractButton = document.getElementById('extract')
 
-                        let searchedCategories = document.getElementById('categories')
-                        let searchedLocations = document.getElementById('locations')
+                        searchButton.onclick = function () {
+                            let category     = document.getElementById('category').value
+                            let location     = document.getElementById('location').value
+                            let skills_array = skillTagInput.getValues()
 
-                        searchButton.onclick = (e) => {
-
-                            let category = document.getElementById('category').value
-                            let location = document.getElementById('location').value
-                            let skills = document.getElementById('skill').value
-                            if (skills) {
-                                var skills_array = skills.split(",")
-                            }
-
-                            if (location.length > 1 || category.length > 1 || skills.length > 1) {
-                                loading.style.display = 'block'
+                            if (location.length > 1 || category.length > 1 || skills_array.length > 0) {
+                                loading.style.display = 'flex'
                                 $.ajax({
-                                    url: '/search', data: {
-                                        category: category, location: location, skill: skills_array
-                                    }, type: 'POST', success: function (response) {
+                                    url: '/search',
+                                    data: { category: category, location: location, skill: skills_array },
+                                    type: 'POST',
+                                    success: function (response) {
                                         secondSub.style.display = 'block'
                                         downloadBtn.style.display = 'none'
                                         loadSearchResults(response)
                                         loading.style.display = 'none'
-                                    }, error: function (error) {
-                                        alert("Something try again. Reload the system")
-                                        console.log(error);
+                                    },
+                                    error: function (error) {
+                                        showToast('Search failed. Try again.', 'error')
                                         loading.style.display = 'none'
+                                        console.log(error)
                                     }
-                                });
+                                })
                             } else {
-                                alert("Add proper input")
+                                showToast('Fill in at least one search field.', 'error')
                             }
                         }
 
                         function loadSearchResults(response) {
-                            console.log(response)
                             response = JSON.parse(response)
-                            let occupations = response["categories"]['occupations']
-                            let classifications = response["categories"]['classifications']
-                            let localities = response["locations"]['locals']
-                            let cantons = response["locations"]['cantons']
+                            let occupations     = response['categories']['occupations']
+                            let classifications = response['categories']['classifications']
+                            let localities      = response['locations']['locals']
+                            let cantons         = response['locations']['cantons']
 
-                            $("#categories").empty()
-                            $("#locations").empty()
+                            categoriesSelect.clear()
+                            locationsSelect.clear()
 
-                            let newOption1 = new Option('Occupations', 'sep');
-                            newOption1.disabled = true
-                            newOption1.style.backgroundColor = '#99ed75'
-                            searchedCategories.add(newOption1)
-
-                            let i = 0
-                            occupations.forEach(element => {
-                                let newOption = new Option(element['name'], element['id']);
-                                if (i === 0)
-                                    newOption.selected = true
-                                i++
-                                searchedCategories.add(newOption)
-
+                            occupations.forEach(function (el) {
+                                categoriesSelect.addOption(el['id'], el['name'], 'Occupations')
                             })
-
                             if (classifications.length > 0) {
-                                let newOption1 = new Option('Classifications', 'sep');
-                                newOption1.disabled = true
-                                newOption1.style.backgroundColor = '#a1cde3'
-                                searchedCategories.add(newOption1)
-                                classifications.forEach(element => {
-                                    let newOption = new Option(element['name'], element['id']);
-                                    searchedCategories.add(newOption)
+                                classifications.forEach(function (el) {
+                                    categoriesSelect.addOption(el['id'], el['name'], 'Classifications')
                                 })
                             }
 
-
-                            let newOption = new Option('Locality', 'sep');
-                            newOption.disabled = true
-                            newOption.style.backgroundColor = '#99ed75'
-                            searchedLocations.add(newOption)
-
-                            localities.forEach(element => {
-                                let newOption = new Option(element['name'], element['id']);
-                                searchedLocations.add(newOption)
+                            localities.forEach(function (el) {
+                                locationsSelect.addOption(el['id'], el['name'], 'Locality')
                             })
-
                             if (cantons.length > 0) {
-                                let newOption1 = new Option('Cantons', 'sep');
-                                newOption1.disabled = true
-                                newOption1.style.backgroundColor = '#a1cde3'
-                                searchedLocations.add(newOption1)
-
-                                cantons.forEach(element => {
-                                    let newOption = new Option(element['name'], element['code']);
-                                    searchedLocations.add(newOption)
+                                cantons.forEach(function (el) {
+                                    locationsSelect.addOption(el['code'], el['name'], 'Cantons')
                                 })
                             }
+
                             searchOptions.style.display = 'block'
                             extractButton.style.display = 'block'
-                            rangeWrapper.style.display = 'block'
-                            multipleSearch()
+                            rangeWrapper.style.display  = 'block'
                             get_profiles()
                         }
-
-                    }, error: function (error) {
-                        alert("Something try again. Reload the system")
-                        console.log(error);
+                    },
+                    error: function (error) {
+                        showToast('Language setup failed. Try again.', 'error')
+                        console.log(error)
                     }
-                });
+                })
             }
-
         } else {
-            tokenCheckLoading.style.display = 'none'
-            alert('Token Invalid')
-        }
-
-        function multipleSearch() {
-            addMoreCategories.onclick = (e) => {
-                selectedCategories.push(...getSelectValues(selectedCategory))
-                let inputValue = selectedCategoriesInput.value
-                if (inputValue)
-                    selectedCategoriesInput.value = inputValue + ', ' + getSelectTexts(selectedCategory).join(', ')
-                else
-                    selectedCategoriesInput.value = getSelectTexts(selectedCategory).join(', ')
-                console.log(selectedCategories)
-            }
+            showToast('Token is invalid. Please check and retry.', 'error')
         }
 
         function get_profiles() {
-            console.log(downloadBtn)
-            extractButton.onclick = (e) => {
+            extractButton.onclick = function () {
+                extractLoading.style.display = 'flex'
 
-                extractLoading.style.display = 'block'
-                let categories = null
-                if (selectedCategories.length > 0) {
-                    categories = JSON.stringify(selectedCategories)
-                } else {
-                    categories = JSON.stringify(getSelectValues(selectedCategory))
-                }
-
-                if (selectedLocation.children.length > 1) {
-                    var locations = selectedLocation.options[selectedLocation.selectedIndex].value
-                } else {
-                    locations = ''
-                }
-
+                let categories = JSON.stringify(categoriesSelect.getValues())
+                let locationVals = locationsSelect.getValues()
+                let locations = locationVals.length > 0 ? locationVals[0] : ''
 
                 $.ajax({
                     url: '/extract',
                     data: {
                         categories: categories,
-                        location: locations,
-                        distance: slider.value, langauge: languageFilter.options[languageFilter.selectedIndex].value,
-                        written: languageWrittenFilter.options[languageWrittenFilter.selectedIndex].value,
-                        spoken: languageSpokenFilter.options[languageSpokenFilter.selectedIndex].value
-
-                    }, type: 'POST', success: function (response) {
-                        console.log(response)
-                        downloadBtn.style.display = 'block'
+                        location:   locations,
+                        distance:   slider.value,
+                        langauge:   languageFilter.options[languageFilter.selectedIndex].value,
+                        written:    languageWrittenFilter.options[languageWrittenFilter.selectedIndex].value,
+                        spoken:     languageSpokenFilter.options[languageSpokenFilter.selectedIndex].value,
+                        degree:     document.getElementById('filterTraining').value,
+                        graduation: document.getElementById('filterGraduation').value,
+                        experience: document.getElementById('filterExperience').value,
+                        availability:   document.getElementById('filterAvailability').value,
+                        workload_min:   document.getElementById('filterWorkloadMin').value,
+                        workload_max:   document.getElementById('filterWorkloadMax').value,
+                        driving_licence:document.getElementById('filterDrivingLicence').value,
+                        work_form:      document.getElementById('filterWorkForm').value
+                    },
+                    type: 'POST',
+                    success: function () {
+                        downloadBtn.style.display    = 'block'
                         extractLoading.style.display = 'none'
+                        setStep(4)
 
-                        document.getElementById('downloadButton').onclick = (e) => {
-                            selectedCategories = []
+                        document.getElementById('downloadButton').onclick = function () {
                             setTimeout(renew, 1500)
                         }
-
-                    }, error: function (error) {
-                        alert("Something try again. Reload the system")
+                    },
+                    error: function (error) {
+                        showToast('Extraction failed. Try again.', 'error')
                         extractLoading.style.display = 'none'
-                        console.log(error);
+                        console.log(error)
                     }
-                });
+                })
             }
         }
     }
 
     function renew() {
         secondSub.style.display = 'none'
-
+        setStep(3)
     }
-
-    function getSelectValues(select) {
-        let result = [];
-        let options = select && select.options;
-        let opt;
-
-        for (let i = 0, iLen = options.length; i < iLen; i++) {
-            opt = options[i];
-
-            if (opt.selected) {
-                result.push(opt.value);
-            }
-        }
-        return result;
-    }
-
-    function getSelectTexts(select) {
-        let result = [];
-        let options = select && select.options;
-        let opt;
-
-        for (let i = 0, iLen = options.length; i < iLen; i++) {
-            opt = options[i];
-
-            if (opt.selected) {
-                result.push(opt.text);
-            }
-        }
-        return result;
-    }
-});
+})

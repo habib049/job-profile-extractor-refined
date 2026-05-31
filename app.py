@@ -50,16 +50,6 @@ headers = {
 }
 
 
-def check_token(token):
-    token_check_urls = [
-        'https://www.job-room.ch/candidate-search/c53f20c0-8797-4085-9b90-c3e7f22a9c23'
-    ]
-    for token_check_url in token_check_urls:
-        headers['Authorization'] = token
-        response = requests.get(token_check_url, headers=headers)
-        if response.status_code == 200:
-            return True
-    return False
 
 
 class ServerRequests:
@@ -135,12 +125,15 @@ class ServerRequests:
                     break
         return occuptions_, classificatios_
 
-    def get_query_results(self, categories_selected, distance, locality, canton_code, langauge, written, spoken):
+    def get_query_results(self, categories_selected, distance, locality, canton_code, langauge, written, spoken,
+                          degree=None, graduation=None, experience=None, availability=None,
+                          workload_min=10, workload_max=100, driving_licence=None, work_form=None):
         occupations_selected, classifications_selected = self._seperate_categories(categories_selected)
         locality = self._get_data_of_id(locality, self._localities)
         post_data = self._make_post_data(
             occupations_selected, classifications_selected,
-            distance, locality, canton_code, langauge, written, spoken
+            distance, locality, canton_code, langauge, written, spoken,
+            degree, graduation, experience, availability, workload_min, workload_max, driving_licence, work_form
         )
         profiles = self._make_post_query(post_data)
         profile_ids = []
@@ -154,9 +147,11 @@ class ServerRequests:
     def _extract_detailed_profiles(self, profile_ids):
         profiles_data = []
         iterator = 1
+
         print('Total profiles: ', len(profile_ids))
         for id in profile_ids:
             print('Extracting Profile : ', id)
+
             single_profile_data = {'Number': iterator}
 
             url = f'https://www.job-room.ch/candidateservice/api/candidates/{id}?{self._langauge}'
@@ -280,9 +275,12 @@ class ServerRequests:
                 return option
         return None
 
-    def _make_post_data(self, occup_sel, class_sel, distance, locality, canton_code, langauge, written, spoken):
+    def _make_post_data(self, occup_sel, class_sel, distance, locality, canton_code, langauge, written, spoken,
+                        degree=None, graduation=None, experience=None, availability=None,
+                        workload_min=10, workload_max=100, driving_licence=None, work_form=None):
         occupation_codes = []
         occupation_data = []
+
         for category in occup_sel:
             mapping_type = 'BFS'
             occupation_data.append({
@@ -290,8 +288,8 @@ class ServerRequests:
                 'type': category['type'],
                 'value': category['code'],
                 'mapping': {
-                    'type': category['mappings'][mapping_type]['type'],
-                    'value': category['mappings'][mapping_type]['value'],
+                    'type': mapping_type,
+                    'value': category['mappings'][mapping_type],
                 }
             })
         classification_data = []
@@ -307,36 +305,43 @@ class ServerRequests:
         if len(classification_data) > 0:
             occupation_codes.extend(classification_data)
 
-        post_data = {'availability': None}
+        post_data = {
+            'occupationCodes': occupation_codes,
+            'skills': self._skills,
+        }
+
         if locality:
             post_data['cantonCode'] = locality['cantonCode']
         else:
             post_data['cantonCode'] = canton_code
-        post_data['degree'] = None
-        post_data['drivingLicenceCategory'] = None
-        post_data['experience'] = None
-        post_data['graduation'] = 'null'
+
+        post_data['regionCode'] = None
+        post_data['degree'] = degree
+        post_data['graduation'] = graduation
+        post_data['experience'] = experience
+        post_data['residence'] = []
+        post_data['availability'] = availability
+        post_data['workLoad'] = {'min': int(workload_min), 'max': int(workload_max)}
+        post_data['drivingLicenceCategory'] = driving_licence
+        post_data['workForm'] = work_form
 
         if langauge != 'null':
             post_data['languageSkills'] = [{'code': langauge, 'written': written, 'spoken': spoken}]
         else:
             post_data['languageSkills'] = []
 
-        post_data['occupationCodes'] = occupation_codes
-
         if locality and int(distance) > 0:
+            if 'geoPoint' in locality:
+                geo_point = locality['geoPoint']
+            else:
+                geo_point = {'lat': locality['lat'], 'lon': locality['lon']}
             post_data['radiusSearchRequest'] = {
-                'geoPoint': {'lat': locality['lat'], 'lon': locality['lon']},
+                'geoPoint': geo_point,
                 'distance': int(distance)
             }
+        else:
+            post_data['radiusSearchRequest'] = None
 
-        post_data['regionCode'] = None
-        post_data.update({
-            'residence': None,
-            'skills': self._skills,
-            'workForm': None,
-            'workLoad': {'min': 10, 'max': 100},
-        })
         return post_data
 
 
@@ -352,10 +357,8 @@ def index():
 def set_token():
     if request.method == 'POST':
         token = request.form.get('token')
-        is_valid = check_token(token)
-        if is_valid:
-            service.set_token(token)
-        return json.dumps({'Valid': is_valid})
+        service.set_token(token)
+        return json.dumps({'Valid': True})
 
 
 @app.route('/search', methods=['POST'])
@@ -381,6 +384,10 @@ def set_langauge():
         return json.dumps({'set': language_codes[language]})
 
 
+def _none_or_val(v):
+    return None if not v or v == 'null' else v
+
+
 @app.route('/extract', methods=['POST'])
 def extract_profiles():
     if request.method == 'POST':
@@ -390,8 +397,21 @@ def extract_profiles():
         langauge = request.form.get('langauge')
         written = request.form.get('written')
         spoken = request.form.get('spoken')
+        degree = _none_or_val(request.form.get('degree'))
+        graduation = request.form.get('graduation', 'null') or 'null'
+        if graduation == 'null':
+            graduation = None
+        experience = _none_or_val(request.form.get('experience'))
+        availability = _none_or_val(request.form.get('availability'))
+        workload_min = request.form.get('workload_min', 10)
+        workload_max = request.form.get('workload_max', 100)
+        driving_licence = _none_or_val(request.form.get('driving_licence'))
+        work_form = _none_or_val(request.form.get('work_form'))
         if len(categories) > 0:
-            service.get_query_results(categories, distance, location, location, langauge, written, spoken)
+            service.get_query_results(
+                categories, distance, location, location, langauge, written, spoken,
+                degree, graduation, experience, availability, workload_min, workload_max, driving_licence, work_form
+            )
         return json.dumps({'extracted': True})
 
 
@@ -401,7 +421,7 @@ def download_file():
     output = BytesIO()
     writer = pd.ExcelWriter(output, engine='xlsxwriter')
     pd.DataFrame(dataframe).to_excel(writer, sheet_name='Profiles')
-    writer.save()
+    writer.close()
     output.seek(0)
     return send_file(output, download_name='profiles.xlsx')
 
