@@ -1,0 +1,410 @@
+import json
+import os
+import sys
+from io import BytesIO
+import copy
+import random
+import time
+from flask import Flask, render_template, request, send_file
+import pandas as pd
+import requests
+
+language_codes = {
+    'german': '_ng=ZGU=',
+    'french': '_ng=ZnI=',
+    'italian': '_ng=aXQ=',
+    'english': '_ng=ZW4='
+}
+
+code_languages = {
+    '_ng=ZGU=': 'de',
+    '_ng=ZnI=': 'fr',
+    '_ng=aXQ=': 'it',
+    '_ng=ZW4=': 'en'
+}
+
+if getattr(sys, 'frozen', False):
+    template_folder = os.path.join(sys._MEIPASS, 'templates')
+    static_folder = os.path.join(sys._MEIPASS, 'static')
+    app = Flask(__name__, template_folder=template_folder, static_folder=static_folder)
+else:
+    app = Flask(__name__)
+
+
+def get_correct_path(relative_path):
+    try:
+        base_path = sys._MEIPASS
+    except Exception:
+        base_path = os.path.abspath('.')
+    return os.path.join(base_path, relative_path)
+
+
+headers = {
+    'Accept': 'application/json, text/plain, */*',
+    'Accept-Encoding': 'gzip, deflate, br',
+    'Accept-Language': 'en-GB,en-US;q=0.9,en;q=0.8',
+    'Connection': 'keep-alive',
+    'Host': 'www.job-room.ch',
+    'Referer': 'https://www.job-room.ch/candidate-search',
+    'X-Requested-With': 'XMLHttpRequest'
+}
+
+
+def check_token(token):
+    token_check_urls = [
+        'https://www.job-room.ch/candidate-search/c53f20c0-8797-4085-9b90-c3e7f22a9c23'
+    ]
+    for token_check_url in token_check_urls:
+        headers['Authorization'] = token
+        response = requests.get(token_check_url, headers=headers)
+        if response.status_code == 200:
+            return True
+    return False
+
+
+class ServerRequests:
+
+    def __init__(self):
+        self._auth_token = ''
+        self._data_frame = None
+        self._langauge = None
+        self._skills = []
+        self._occupations = []
+        self._classifications = []
+        self._localities = []
+        self._cantons = []
+        self.user_agents = [agent.strip() for agent in open(get_correct_path('user_agents.txt')).readlines()]
+
+    def set_langauge(self, lan):
+        self._langauge = lan
+        headers['Cookie'] = f'NG_TRANSLATE_LANG_KEY={code_languages[lan]}'
+
+    def set_skills(self, skills):
+        self._skills = skills
+
+    def set_token(self, token):
+        self._auth_token = token
+
+    def get_data_frame(self):
+        return self._data_frame
+
+    def get_categories(self, category):
+        url = f'https://www.job-room.ch/referenceservice/api/_search/occupations/label?prefix={category}&types=AVAM,CHISCO3,CHISCO5&resultSize=10&{self._langauge}'
+        categories = self._make_request(url)
+        occupations = categories['occupations']
+        classifications = categories['classifications']
+        self._occupations = occupations
+        self._classifications = classifications
+        if occupations:
+            occupations = [{'id': option['id'], 'name': option['label']} for option in occupations]
+        if classifications:
+            classifications = [{'id': option['id'], 'name': option['label']} for option in classifications]
+        return occupations, classifications
+
+    def get_locations(self, location):
+        url = f'https://www.job-room.ch/referenceservice/api/_search/localities?prefix={location}&resultSize=10&distinctByLocalityCity=true&{self._langauge}'
+        locations = self._make_request(url)
+        localities = locations['localities'] if 'localities' in locations else None
+        cantons = locations['cantons'] if 'cantons' in locations else None
+        self._localities = localities
+        self._cantons = cantons
+        if localities:
+            localities = [{'id': locality['id'], 'name': locality['city']} for locality in localities]
+        if cantons:
+            cantons = [{'code': canton['code'], 'name': canton['name']} for canton in cantons]
+        return localities, cantons
+
+    def _make_request(self, url):
+        headers['User-Agent'] = random.choice(self.user_agents)
+        response = requests.get(url, headers=headers)
+        if response.status_code == 200:
+            return response.json()
+        return None
+
+    def _seperate_categories(self, categories):
+        classificatios_ = []
+        occuptions_ = []
+        for category in categories:
+            for option in self._occupations:
+                if option['id'] == category:
+                    occuptions_.append(option)
+                    break
+            for option in self._classifications:
+                if option['id'] == category:
+                    classificatios_.append(option)
+                    break
+        return occuptions_, classificatios_
+
+    def get_query_results(self, categories_selected, distance, locality, canton_code, langauge, written, spoken):
+        occupations_selected, classifications_selected = self._seperate_categories(categories_selected)
+        locality = self._get_data_of_id(locality, self._localities)
+        post_data = self._make_post_data(
+            occupations_selected, classifications_selected,
+            distance, locality, canton_code, langauge, written, spoken
+        )
+        profiles = self._make_post_query(post_data)
+        profile_ids = []
+        for profile in profiles:
+            for profile_ in profile:
+                profile_ids.append(profile_['candidateProfile']['id'])
+        if profile_ids:
+            return self._extract_detailed_profiles(profile_ids)
+        return None
+
+    def _extract_detailed_profiles(self, profile_ids):
+        profiles_data = []
+        iterator = 1
+        print('Total profiles: ', len(profile_ids))
+        for id in profile_ids:
+            print('Extracting Profile : ', id)
+            single_profile_data = {'Number': iterator}
+
+            url = f'https://www.job-room.ch/candidateservice/api/candidates/{id}?{self._langauge}'
+            headers['User-Agent'] = random.choice(self.user_agents)
+            headers['Referer'] = f'https://www.job-room.ch/candidate-search/{id}'
+            response = requests.get(url, headers=headers)
+
+            if response.status_code == 409:
+                time.sleep(5)
+                response = requests.get(url, headers=headers)
+                if response.status_code == 409:
+                    time.sleep(10)
+                    response = requests.get(url, headers=headers)
+
+            if response.status_code == 403:
+                url = f'https://www.job-room.ch/candidateservice/api/candidates/profiles/{id}'
+                headers['User-Agent'] = random.choice(self.user_agents)
+                headers['Referer'] = 'https://www.job-room.ch/candidate-search'
+                response = requests.get(url, headers=headers)
+                if response.status_code == 200:
+                    response = response.json()
+                    single_profile_data['ID'] = response['candidateProfile']['externalId']
+                    single_profile_data['Link'] = f'https://www.job-room.ch/candidate-search/{id}'
+                    single_profile_data['Ausbildung'] = response['candidateProfile']['highestDegree']
+                    last_occupation_code = None
+                    experiences = response['candidateProfile']['jobExperiences']
+                    for experience in experiences:
+                        if experience['lastJob']:
+                            last_occupation_code = experience['occupation']['avamCode']
+                            break
+                    if last_occupation_code is None:
+                        last_occupation_code = experiences[0]['occupation']['avamCode'] if len(experiences) > 0 else None
+                    if last_occupation_code:
+                        response_occup = requests.get(
+                            f'https://www.job-room.ch/referenceservice/api/occupations/label/AVAM/{last_occupation_code}?{self._langauge}',
+                            headers=headers
+                        )
+                        occ_json = response_occup.json()
+                        single_profile_data['zuletzt_ausgeubter_beruf'] = str(occ_json['m']).encode('ascii', 'ignore').decode() if 'm' in occ_json else None
+                    else:
+                        single_profile_data['Zuletzt-ausgeubter-beruf'] = None
+                    single_profile_data['Fuhrerausweise'] = ','.join(response['candidateProfile']['drivingCategories'])
+                    single_profile_data['Name'] = None
+                    single_profile_data['Nationality'] = None
+                    single_profile_data['Adresse'] = None
+                    single_profile_data['Mobiltelefon'] = None
+                    single_profile_data['Telefon'] = None
+                    single_profile_data['KOMMENTAR'] = ''
+                    single_profile_data['STATUS'] = ''
+                    profiles_data.append(single_profile_data)
+                    iterator += 1
+                    time.sleep(2)
+                continue
+
+            if response.status_code == 200:
+                response = response.json()
+                single_profile_data['ID'] = response['externalId']
+                single_profile_data['Link'] = f'https://www.job-room.ch/candidate-search/{response["id"]}'
+                single_profile_data['Ausbildung'] = response['candidateProfile']['highestDegree']
+                last_occupation_code = None
+                experiences = response['candidateProfile']['jobExperiences']
+                for experience in experiences:
+                    if experience['lastJob']:
+                        last_occupation_code = experience['occupation']['avamCode']
+                        break
+                if last_occupation_code is None:
+                    last_occupation_code = experiences[0]['occupation']['avamCode'] if len(experiences) > 0 else None
+                if last_occupation_code:
+                    response_occup = requests.get(
+                        f'https://www.job-room.ch/referenceservice/api/occupations/label/AVAM/{last_occupation_code}?{self._langauge}',
+                        headers=headers
+                    )
+                    occ_json = response_occup.json()
+                    single_profile_data['zuletzt_ausgeubter_beruf'] = str(occ_json['m']).encode('ascii', 'ignore').decode() if 'm' in occ_json else None
+                else:
+                    single_profile_data['Zuletzt-ausgeubter-beruf'] = None
+                single_profile_data['Fuhrerausweise'] = ','.join(response['candidateProfile']['drivingCategories'])
+                name = ''
+                if response['firstName']:
+                    name += response['firstName']
+                if response['lastName']:
+                    name += ' ' + response['lastName']
+                single_profile_data['Name'] = name
+                single_profile_data['Nationality'] = response['nationalityCode']
+                address = ''
+                if response['address']['street']:
+                    address += response['address']['street']
+                if response['address']['zipCode']:
+                    address += ' ' + response['address']['zipCode']
+                if response['address']['city']:
+                    address += ' ' + response['address']['city']
+                single_profile_data['Adresse'] = address
+                single_profile_data['Mobiltelefon'] = response['mobile']
+                single_profile_data['Telefon'] = response['phone']
+                single_profile_data['KOMMENTAR'] = ''
+                single_profile_data['STATUS'] = ''
+                profiles_data.append(single_profile_data)
+                iterator += 1
+                time.sleep(2)
+
+        self._data_frame = pd.DataFrame(profiles_data)
+        return profiles_data
+
+    def _make_post_query(self, post_data):
+        new_headers = copy.deepcopy(headers)
+        new_headers['User-Agent'] = random.choice(self.user_agents)
+        new_headers['Content-Type'] = 'application/json'
+        post_response = []
+        for i in range(500):
+            url = f'https://www.job-room.ch/candidateservice/api/_search/candidates?page={i}&size=20&{self._langauge}'
+            response = requests.post(url, headers=new_headers, json=post_data)
+            if response.json():
+                post_response.append(response.json())
+                if len(response.json()) < 20:
+                    break
+        return post_response
+
+    def _get_data_of_id(self, id, data_list):
+        for option in data_list:
+            if option['id'] == id:
+                return option
+        return None
+
+    def _make_post_data(self, occup_sel, class_sel, distance, locality, canton_code, langauge, written, spoken):
+        occupation_codes = []
+        occupation_data = []
+        for category in occup_sel:
+            mapping_type = 'BFS'
+            occupation_data.append({
+                'id': category['id'],
+                'type': category['type'],
+                'value': category['code'],
+                'mapping': {
+                    'type': category['mappings'][mapping_type]['type'],
+                    'value': category['mappings'][mapping_type]['value'],
+                }
+            })
+        classification_data = []
+        for category in class_sel:
+            classification_data.append({
+                'id': category['id'],
+                'type': category['type'],
+                'value': category['code'],
+                'classifier': category['classifier'],
+            })
+        if len(occupation_data) > 0:
+            occupation_codes.extend(occupation_data)
+        if len(classification_data) > 0:
+            occupation_codes.extend(classification_data)
+
+        post_data = {'availability': None}
+        if locality:
+            post_data['cantonCode'] = locality['cantonCode']
+        else:
+            post_data['cantonCode'] = canton_code
+        post_data['degree'] = None
+        post_data['drivingLicenceCategory'] = None
+        post_data['experience'] = None
+        post_data['graduation'] = 'null'
+
+        if langauge != 'null':
+            post_data['languageSkills'] = [{'code': langauge, 'written': written, 'spoken': spoken}]
+        else:
+            post_data['languageSkills'] = []
+
+        post_data['occupationCodes'] = occupation_codes
+
+        if locality and int(distance) > 0:
+            post_data['radiusSearchRequest'] = {
+                'geoPoint': {'lat': locality['lat'], 'lon': locality['lon']},
+                'distance': int(distance)
+            }
+
+        post_data['regionCode'] = None
+        post_data.update({
+            'residence': None,
+            'skills': self._skills,
+            'workForm': None,
+            'workLoad': {'min': 10, 'max': 100},
+        })
+        return post_data
+
+
+service = ServerRequests()
+
+
+@app.route('/')
+def index():
+    return render_template('index.html')
+
+
+@app.route('/set-token', methods=['POST'])
+def set_token():
+    if request.method == 'POST':
+        token = request.form.get('token')
+        is_valid = check_token(token)
+        if is_valid:
+            service.set_token(token)
+        return json.dumps({'Valid': is_valid})
+
+
+@app.route('/search', methods=['POST'])
+def search_results():
+    if request.method == 'POST':
+        location = request.form.get('location')
+        category = request.form.get('category')
+        skills = request.form.getlist('skill[]')
+        occupations, classifications = service.get_categories(category)
+        service.set_skills(skills)
+        locals_, cantons = service.get_locations(location)
+        return json.dumps({
+            'categories': {'occupations': occupations, 'classifications': classifications},
+            'locations': {'locals': locals_, 'cantons': cantons}
+        })
+
+
+@app.route('/set-language', methods=['POST'])
+def set_langauge():
+    if request.method == 'POST':
+        language = request.form.get('langauge')
+        service.set_langauge(language_codes[language])
+        return json.dumps({'set': language_codes[language]})
+
+
+@app.route('/extract', methods=['POST'])
+def extract_profiles():
+    if request.method == 'POST':
+        categories = json.loads(request.form.get('categories'))
+        location = request.form.get('location')
+        distance = request.form.get('distance')
+        langauge = request.form.get('langauge')
+        written = request.form.get('written')
+        spoken = request.form.get('spoken')
+        if len(categories) > 0:
+            service.get_query_results(categories, distance, location, location, langauge, written, spoken)
+        return json.dumps({'extracted': True})
+
+
+@app.route('/download', methods=['GET'])
+def download_file():
+    dataframe = service.get_data_frame()
+    output = BytesIO()
+    writer = pd.ExcelWriter(output, engine='xlsxwriter')
+    pd.DataFrame(dataframe).to_excel(writer, sheet_name='Profiles')
+    writer.save()
+    output.seek(0)
+    return send_file(output, download_name='profiles.xlsx')
+
+
+if __name__ == '__main__':
+    app.run(debug=True)

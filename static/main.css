@@ -1,0 +1,85 @@
+#second {
+    display: none;
+}
+
+#tokenCheck, #downloadBtn, #skillExtract {
+    display: none;
+}
+
+#skillExtract {
+    margin-top: 3px;
+}
+
+
+select {
+    width: 15rem;
+    overflow: auto;
+}
+
+
+option:hover {
+    background-color: #f4f4f4;
+    cursor: pointer;
+}
+
+label {
+    display: block;
+}
+
+span, label {
+    font-size: 20px;
+}
+
+button {
+    width: 100%;
+}
+
+input {
+    height: 2.5rem;
+}
+
+.loading-wrapper {
+    display: none;
+}
+
+.loading {
+    margin-top: -15px;
+    display: flex;
+    justify-content: center;
+}
+
+#searchOptions {
+    display: none;
+}
+
+#extract, #rangeWrapper, #langaugeSet {
+    display: none;
+}
+
+#languages {
+    width: 300px;
+    font-size: 22px;
+}
+
+#languages option {
+    border: 1px solid black;
+    padding: 5px 0;
+}
+
+.multiSelect {
+    display: flex;
+    flex-direction: row;
+}
+
+.inputC {
+    width: 80%;
+}
+
+.btnC {
+    width: 20%;
+    margin-left: 3px;
+}
+
+#langaugeFilterWrapper {
+    display: none;
+}
