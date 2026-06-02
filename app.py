@@ -2,6 +2,11 @@ import json
 import os
 import sys
 from io import BytesIO
+
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, 'w')
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, 'w')
 import copy
 import random
 import time
@@ -23,20 +28,26 @@ code_languages = {
     '_ng=ZW4=': 'en'
 }
 
+def _get_base_path():
+    if getattr(sys, 'frozen', False):
+        if hasattr(sys, '_MEIPASS'):  # PyInstaller
+            return sys._MEIPASS
+        return os.path.dirname(sys.executable)  # py2exe
+    return os.path.abspath('.')
+
+
+_base = _get_base_path()
+
 if getattr(sys, 'frozen', False):
-    template_folder = os.path.join(sys._MEIPASS, 'templates')
-    static_folder = os.path.join(sys._MEIPASS, 'static')
-    app = Flask(__name__, template_folder=template_folder, static_folder=static_folder)
+    app = Flask(__name__,
+                template_folder=os.path.join(_base, 'templates'),
+                static_folder=os.path.join(_base, 'static'))
 else:
     app = Flask(__name__)
 
 
 def get_correct_path(relative_path):
-    try:
-        base_path = sys._MEIPASS
-    except Exception:
-        base_path = os.path.abspath('.')
-    return os.path.join(base_path, relative_path)
+    return os.path.join(_get_base_path(), relative_path)
 
 
 headers = {
@@ -63,6 +74,7 @@ class ServerRequests:
         self._classifications = []
         self._localities = []
         self._cantons = []
+        self._profile_ids_cache = None
         self.user_agents = [agent.strip() for agent in open(get_correct_path('user_agents.txt')).readlines()]
 
     def set_langauge(self, lan):
@@ -125,14 +137,14 @@ class ServerRequests:
                     break
         return occuptions_, classificatios_
 
-    def get_query_results(self, categories_selected, distance, locality, canton_code, langauge, written, spoken,
-                          degree=None, graduation=None, experience=None, availability=None,
-                          workload_min=10, workload_max=100, driving_licence=None, work_form=None):
+    def count_query_results(self, categories_selected, distance, locality, canton_code, langauge, written, spoken,
+                            degree=None, graduation=None, experience=None, availability=None,
+                            workload_min=10, workload_max=100, driving_licence=None, work_form=None):
         occupations_selected, classifications_selected = self._seperate_categories(categories_selected)
-        locality = self._get_data_of_id(locality, self._localities)
+        locality_data = self._get_data_of_id(locality, self._localities)
         post_data = self._make_post_data(
             occupations_selected, classifications_selected,
-            distance, locality, canton_code, langauge, written, spoken,
+            distance, locality_data, canton_code, langauge, written, spoken,
             degree, graduation, experience, availability, workload_min, workload_max, driving_licence, work_form
         )
         profiles = self._make_post_query(post_data)
@@ -140,6 +152,30 @@ class ServerRequests:
         for profile in profiles:
             for profile_ in profile:
                 profile_ids.append(profile_['candidateProfile']['id'])
+        self._profile_ids_cache = profile_ids
+        return len(profile_ids)
+
+    def get_query_results(self, categories_selected, distance, locality, canton_code, langauge, written, spoken,
+                          degree=None, graduation=None, experience=None, availability=None,
+                          workload_min=10, workload_max=100, driving_licence=None, work_form=None, limit=None):
+        if self._profile_ids_cache is not None:
+            profile_ids = self._profile_ids_cache
+            self._profile_ids_cache = None
+        else:
+            occupations_selected, classifications_selected = self._seperate_categories(categories_selected)
+            locality = self._get_data_of_id(locality, self._localities)
+            post_data = self._make_post_data(
+                occupations_selected, classifications_selected,
+                distance, locality, canton_code, langauge, written, spoken,
+                degree, graduation, experience, availability, workload_min, workload_max, driving_licence, work_form
+            )
+            profiles = self._make_post_query(post_data)
+            profile_ids = []
+            for profile in profiles:
+                for profile_ in profile:
+                    profile_ids.append(profile_['candidateProfile']['id'])
+        if limit is not None:
+            profile_ids = profile_ids[:limit]
         if profile_ids:
             return self._extract_detailed_profiles(profile_ids)
         return None
@@ -388,29 +424,56 @@ def _none_or_val(v):
     return None if not v or v == 'null' else v
 
 
+def _parse_extract_params():
+    categories = json.loads(request.form.get('categories'))
+    location = request.form.get('location')
+    distance = request.form.get('distance')
+    langauge = request.form.get('langauge')
+    written = request.form.get('written')
+    spoken = request.form.get('spoken')
+    degree = _none_or_val(request.form.get('degree'))
+    graduation = request.form.get('graduation', 'null') or 'null'
+    if graduation == 'null':
+        graduation = None
+    experience = _none_or_val(request.form.get('experience'))
+    availability = _none_or_val(request.form.get('availability'))
+    workload_min = request.form.get('workload_min', 10)
+    workload_max = request.form.get('workload_max', 100)
+    driving_licence = _none_or_val(request.form.get('driving_licence'))
+    work_form = _none_or_val(request.form.get('work_form'))
+    return (categories, location, distance, langauge, written, spoken,
+            degree, graduation, experience, availability, workload_min, workload_max,
+            driving_licence, work_form)
+
+
+@app.route('/count-profiles', methods=['POST'])
+def count_profiles():
+    if request.method == 'POST':
+        (categories, location, distance, langauge, written, spoken,
+         degree, graduation, experience, availability, workload_min, workload_max,
+         driving_licence, work_form) = _parse_extract_params()
+        count = 0
+        if len(categories) > 0:
+            count = service.count_query_results(
+                categories, distance, location, location, langauge, written, spoken,
+                degree, graduation, experience, availability, workload_min, workload_max, driving_licence, work_form
+            )
+        return json.dumps({'count': count})
+
+
 @app.route('/extract', methods=['POST'])
 def extract_profiles():
     if request.method == 'POST':
-        categories = json.loads(request.form.get('categories'))
-        location = request.form.get('location')
-        distance = request.form.get('distance')
-        langauge = request.form.get('langauge')
-        written = request.form.get('written')
-        spoken = request.form.get('spoken')
-        degree = _none_or_val(request.form.get('degree'))
-        graduation = request.form.get('graduation', 'null') or 'null'
-        if graduation == 'null':
-            graduation = None
-        experience = _none_or_val(request.form.get('experience'))
-        availability = _none_or_val(request.form.get('availability'))
-        workload_min = request.form.get('workload_min', 10)
-        workload_max = request.form.get('workload_max', 100)
-        driving_licence = _none_or_val(request.form.get('driving_licence'))
-        work_form = _none_or_val(request.form.get('work_form'))
+        (categories, location, distance, langauge, written, spoken,
+         degree, graduation, experience, availability, workload_min, workload_max,
+         driving_licence, work_form) = _parse_extract_params()
+        limit_val = request.form.get('limit')
+        limit = int(limit_val) if limit_val else None
         if len(categories) > 0:
             service.get_query_results(
                 categories, distance, location, location, langauge, written, spoken,
-                degree, graduation, experience, availability, workload_min, workload_max, driving_licence, work_form
+                degree, graduation, experience, availability, workload_min, workload_max, driving_licence, work_form,
+                limit=limit
             )
         return json.dumps({'extracted': True})
 
@@ -427,4 +490,8 @@ def download_file():
 
 
 if __name__ == '__main__':
-    app.run(debug=True)
+    import webbrowser
+    is_frozen = getattr(sys, 'frozen', False)
+    if is_frozen:
+        webbrowser.open('http://127.0.0.1:5000')
+    app.run(debug=not is_frozen, use_reloader=False)

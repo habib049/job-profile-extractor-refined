@@ -334,31 +334,86 @@ $(document).ready(function () {
         }
 
         function get_profiles() {
-            extractButton.onclick = function () {
-                extractLoading.style.display = 'flex'
+            let countLoading        = document.getElementById('countLoading')
+            let profileCountConfirm = document.getElementById('profileCountConfirm')
+            let profileCountDisplay = document.getElementById('profileCountDisplay')
+            let profileCountInput   = document.getElementById('profileCountInput')
+            let confirmExtractBtn   = document.getElementById('confirmExtract')
+            let cancelExtractBtn    = document.getElementById('cancelExtract')
 
-                let categories = JSON.stringify(categoriesSelect.getValues())
+            function getFormData() {
                 let locationVals = locationsSelect.getValues()
-                let locations = locationVals.length > 0 ? locationVals[0] : ''
+                return {
+                    categories:      JSON.stringify(categoriesSelect.getValues()),
+                    location:        locationVals.length > 0 ? locationVals[0] : '',
+                    distance:        slider.value,
+                    langauge:        languageFilter.options[languageFilter.selectedIndex].value,
+                    written:         languageWrittenFilter.options[languageWrittenFilter.selectedIndex].value,
+                    spoken:          languageSpokenFilter.options[languageSpokenFilter.selectedIndex].value,
+                    degree:          document.getElementById('filterTraining').value,
+                    graduation:      document.getElementById('filterGraduation').value,
+                    experience:      document.getElementById('filterExperience').value,
+                    availability:    document.getElementById('filterAvailability').value,
+                    workload_min:    document.getElementById('filterWorkloadMin').value,
+                    workload_max:    document.getElementById('filterWorkloadMax').value,
+                    driving_licence: document.getElementById('filterDrivingLicence').value,
+                    work_form:       document.getElementById('filterWorkForm').value
+                }
+            }
+
+            extractButton.onclick = function () {
+                extractButton.style.display  = 'none'
+                countLoading.style.display   = 'flex'
 
                 $.ajax({
-                    url: '/extract',
-                    data: {
-                        categories: categories,
-                        location:   locations,
-                        distance:   slider.value,
-                        langauge:   languageFilter.options[languageFilter.selectedIndex].value,
-                        written:    languageWrittenFilter.options[languageWrittenFilter.selectedIndex].value,
-                        spoken:     languageSpokenFilter.options[languageSpokenFilter.selectedIndex].value,
-                        degree:     document.getElementById('filterTraining').value,
-                        graduation: document.getElementById('filterGraduation').value,
-                        experience: document.getElementById('filterExperience').value,
-                        availability:   document.getElementById('filterAvailability').value,
-                        workload_min:   document.getElementById('filterWorkloadMin').value,
-                        workload_max:   document.getElementById('filterWorkloadMax').value,
-                        driving_licence:document.getElementById('filterDrivingLicence').value,
-                        work_form:      document.getElementById('filterWorkForm').value
+                    url:  '/count-profiles',
+                    data: getFormData(),
+                    type: 'POST',
+                    success: function (response) {
+                        response = JSON.parse(response)
+                        let total = response['count']
+                        countLoading.style.display = 'none'
+
+                        if (total === 0) {
+                            extractButton.style.display = 'block'
+                            showToast('No profiles found matching your search.', 'info')
+                            return
+                        }
+
+                        profileCountDisplay.textContent = total
+                        profileCountInput.max           = total
+                        profileCountInput.value         = total
+                        profileCountConfirm.style.display = 'block'
                     },
+                    error: function (error) {
+                        showToast('Count failed. Try again.', 'error')
+                        countLoading.style.display  = 'none'
+                        extractButton.style.display = 'block'
+                        console.log(error)
+                    }
+                })
+            }
+
+            cancelExtractBtn.onclick = function () {
+                profileCountConfirm.style.display = 'none'
+                extractButton.style.display       = 'block'
+            }
+
+            confirmExtractBtn.onclick = function () {
+                let total = parseInt(profileCountInput.max)
+                let limit = parseInt(profileCountInput.value)
+                if (isNaN(limit) || limit < 1) limit = 1
+                if (limit > total) limit = total
+
+                profileCountConfirm.style.display = 'none'
+                extractLoading.style.display      = 'flex'
+
+                let data = getFormData()
+                data.limit = limit
+
+                $.ajax({
+                    url:  '/extract',
+                    data: data,
                     type: 'POST',
                     success: function () {
                         downloadBtn.style.display    = 'block'
@@ -372,6 +427,7 @@ $(document).ready(function () {
                     error: function (error) {
                         showToast('Extraction failed. Try again.', 'error')
                         extractLoading.style.display = 'none'
+                        extractButton.style.display  = 'block'
                         console.log(error)
                     }
                 })

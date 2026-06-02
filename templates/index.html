@@ -347,12 +347,32 @@
                     </div>
                 </div>
 
+                <div id="countLoading" class="loader-row">
+                    <div class="spinner"></div>
+                    <span>Counting profiles — please wait…</span>
+                </div>
+
+                <button type="button" class="btn-primary" id="extract">Extract Profiles</button>
+
+                <div id="profileCountConfirm" class="count-confirm-box">
+                    <p class="count-confirm-text">
+                        Found <strong id="profileCountDisplay" class="count-number">0</strong> profiles matching your search.
+                        How many would you like to fetch?
+                    </p>
+                    <div class="field-group" style="margin-top: 12px; margin-bottom: 0;">
+                        <label class="field-label" for="profileCountInput">Profiles to fetch</label>
+                        <input type="number" class="field-input count-input" id="profileCountInput" min="1" value="0">
+                    </div>
+                    <div class="count-confirm-actions">
+                        <button type="button" class="btn-primary btn-sm-confirm" id="confirmExtract">Start Extraction</button>
+                        <button type="button" class="btn-count-cancel" id="cancelExtract">Cancel</button>
+                    </div>
+                </div>
+
                 <div id="skillExtract" class="loader-row">
                     <div class="spinner"></div>
                     <span>Extracting profiles — this may take a while…</span>
                 </div>
-
-                <button type="button" class="btn-primary" id="extract">Extract Profiles</button>
 
                 <div id="downloadBtn">
                     <div class="success-banner">
