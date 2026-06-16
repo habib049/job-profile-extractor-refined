@@ -85,6 +85,7 @@ class ServerRequests:
         self._skills = skills
 
     def set_token(self, token):
+        headers['Authorization'] = token
         self._auth_token = token
 
     def get_data_frame(self):
@@ -193,6 +194,7 @@ class ServerRequests:
             url = f'https://www.job-room.ch/candidateservice/api/candidates/{id}?{self._langauge}'
             headers['User-Agent'] = random.choice(self.user_agents)
             headers['Referer'] = f'https://www.job-room.ch/candidate-search/{id}'
+            headers['Authorization'] = self._auth_token
             response = requests.get(url, headers=headers)
 
             if response.status_code == 409:
